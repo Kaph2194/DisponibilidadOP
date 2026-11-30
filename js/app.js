@@ -324,6 +324,7 @@ const UI = {
       misVehs = await Api.misVehiculos(ME.conductor.id);
       const vopts = misVehs.map(v=>`<option value="${v.vehiculo_id}">${v.placa}${v.tipo_vehiculo?' · '+v.tipo_vehiculo:''}${v.numero_interno?' · '+v.numero_interno:''}</option>`).join('');
       $('ndVehiculo').innerHTML = vopts || '<option value="">— Sin vehículos vinculados —</option>';
+      ndResumen();
       $('ubVehiculo').innerHTML = vopts || '<option value="">— Sin vehículos vinculados —</option>';
       if (misVehs.length===1) $('sidePlaca').innerHTML = `<span class="placa sm">${misVehs[0].placa}</span>`;
       $('pfNombre').value=ME.conductor.nombre||''; $('pfTel').value=ME.conductor.telefono||'';
@@ -419,16 +420,13 @@ const UI = {
     const dias=[...nd.dias]; if(!dias.length) return toast('Selecciona al menos un día', true);
     if (!$('ndLoc').value) return toast('Selecciona la localidad', true);
 
-    const rows = dias.map(f=>{
-      let finDia=f;
-      if (nd.end<=nd.start) finDia=diaSiguienteISO(f); // turno partido: termina al día siguiente
-      return { conductor_id:ME.conductor.id, vehiculo_id:vehId,
+    const items = [...dias].sort().map(f=>{
+      const finDia = nd.end<=nd.start ? diaSiguienteISO(f) : f; // turno partido: termina al día siguiente
+      return { dia:f, row:{ conductor_id:ME.conductor.id, vehiculo_id:vehId,
                inicio:tsLocal(f,HOURS[nd.start]), fin:tsLocal(finDia,HOURS[nd.end]),
-               localidad:$('ndLoc').value, notas:$('ndNotas').value.trim() };
+               localidad:$('ndLoc').value, notas:$('ndNotas').value.trim() } };
     });
-    const { error } = await Api.crearDisponibilidades(rows);
-    if (error) return toast(Api.friendly(error), true);
-    toast(rows.length+' disponibilidad(es) guardada(s) ✓');
+    if (!await guardarConVerificacion(vehId, items, nd, ()=>ndOcupacion())) return;
     nd={start:null,end:null,dias:new Set()}; $('ndNotas').value='';
     buildHourRail('ndHoras',nd,()=>ndResumen()); buildDiasRail(); ndResumen();
   },
@@ -632,6 +630,7 @@ const UI = {
     $('acVehiculo').innerHTML = vehs.length
       ? vehs.map(v=>`<option value="${v.vehiculo_id}">${v.placa}${v.tipo_vehiculo?' · '+v.tipo_vehiculo:''}</option>`).join('')
       : '<option value="">— Este conductor no tiene vehículos vinculados —</option>';
+    acResumen();
   },
 
   async crearDispAnalista(){
@@ -641,14 +640,13 @@ const UI = {
     if (!vehId) return toast('El conductor no tiene vehículos vinculados. Pide al coordinador o jefe que lo vincule.', true);
     let finDia=f;
     if (ac.end<=ac.start) finDia=diaSiguienteISO(f); // turno partido: termina al día siguiente
-    const { error } = await Api.crearDisponibilidades([{
+    const items = [{ dia:f, row:{
       conductor_id: $('acConductor').value, vehiculo_id: vehId,
       inicio: tsLocal(f,HOURS[ac.start]), fin: tsLocal(finDia,HOURS[ac.end]),
       localidad: $('acLoc').value, notas: $('acNotas').value.trim(),
       estado: 'validada'
-    }]);
-    if (error) return toast(Api.friendly(error), true);
-    toast('Disponibilidad creada y validada ✓');
+    }}];
+    if (!await guardarConVerificacion(vehId, items, ac, ()=>acOcupacion())) return;
     ac={start:null,end:null}; buildHourRail('acHoras',ac,()=>acResumen()); acResumen(); $('acNotas').value='';
   },
 
@@ -1730,6 +1728,43 @@ const UI = {
   }
 };
 
+// Guarda disponibilidades verificando antes la ocupación del vehículo.
+// items: [{ dia, row }]. Si unos días chocan y otros no, pregunta si guardar los que sí caben.
+// Devuelve true si se guardó al menos uno.
+async function guardarConVerificacion(vehId, items, st, repintar){
+  invalidarOcupacion();
+  const ocup = await cargarOcupacion(vehId, items.map(x=>x.dia));
+  let aGuardar = items;
+  if (ocup){
+    const ch = choques(rangosPlaneados(items.map(x=>x.dia), st), ocup);
+    if (ch.length){
+      repintar();
+      const malos = new Set(ch.map(p=>p.dia));
+      const det = ch.map(p=>`• ${fmtFecha(p.dia)}: se cruza con ${p.con.map(o=>fmtRango(o)+' de '+quienOcup(o)).join(' y ')}.${sugerenciaChoque(p)}`).join('\n');
+      if (malos.size===items.length){
+        toast('⛔ El vehículo ya está ocupado en ese horario. Mira el detalle debajo de las horas.', true);
+        return false;
+      }
+      if (!confirm(`Estos días se cruzan con otro turno del vehículo y NO se pueden guardar:\n\n${det}\n\n¿Guardar solo los otros ${items.length-malos.size} día(s)?`)) return false;
+      aGuardar = items.filter(x=>!malos.has(x.dia));
+    }
+  }
+  const { error } = await Api.crearDisponibilidades(aGuardar.map(x=>x.row));
+  // Si algo choca (función SQL no instalada, o alguien guardó justo antes), guardar día por día
+  if (error && aGuardar.length>1 && /excl_/.test(error.message||'')){
+    const ok=[], fallo=[];
+    for (const x of aGuardar){ const r=await Api.crearDisponibilidades([x.row]); (r.error?fallo:ok).push(x.dia); }
+    invalidarOcupacion(); repintar();
+    if (!ok.length){ toast(Api.friendly(error), true); return false; }
+    toast(`${ok.length} día(s) guardado(s) ✓ · No se pudo: ${fallo.map(fmtFecha).join(', ')} (se cruza con otro turno)`, true);
+    return true;
+  }
+  invalidarOcupacion();
+  if (error){ repintar(); toast(Api.friendly(error), true); return false; }
+  toast(aGuardar.length+' disponibilidad(es) guardada(s) ✓');
+  return true;
+}
+
 // ══════════ Componentes reutilizables ══════════
 function buildHourRail(elId, state, onChange){
   const el=$(elId);
@@ -1754,8 +1789,91 @@ function paintRail(el, state){
     }
   });
 }
+// ══════════ Ocupación del vehículo (turnos de TODOS sus conductores) ══════════
+// Un vehículo puede compartirse entre conductores y operar 24/7: antes de guardar
+// mostramos qué horas ya están tomadas (incluido el turno nocturno del día anterior
+// que termina en la madrugada) y con qué choca exactamente cada día.
+function rangosPlaneados(dias, st){
+  if (st.start===null || st.end===null) return [];
+  return [...dias].sort().map(f=>{
+    const finDia = st.end<=st.start ? diaSiguienteISO(f) : f;   // turno partido
+    return { dia:f, inicio:new Date(f+'T'+HOURS[st.start]+':00'), fin:new Date(finDia+'T'+HOURS[st.end]+':00') };
+  });
+}
+function choques(planeados, ocup){
+  return planeados.map(p=>({ ...p, con:(ocup||[]).filter(o=>new Date(o.inicio)<p.fin && new Date(o.fin)>p.inicio) }))
+    .filter(p=>p.con.length);
+}
+function quienOcup(o){ return o.es_mio ? 'tu propio turno' : (o.conductor||'otro conductor'); }
+function fmtOcup(o){ return `${fmtRango(o)} · <b>${escHtml(quienOcup(o))}</b> (${ESTADO_LBL[o.estado]||escHtml(o.estado)})`; }
+function sugerenciaChoque(p){
+  const antes = p.con.filter(o=>new Date(o.inicio)<=p.inicio);
+  const despues = p.con.filter(o=>new Date(o.inicio)>p.inicio);
+  const s=[];
+  if (antes.length)   s.push('empezar desde las '+fmtHora(new Date(Math.max(...antes.map(o=>+new Date(o.fin))))));
+  if (despues.length) s.push('terminar a las '+fmtHora(new Date(Math.min(...despues.map(o=>+new Date(o.inicio))))));
+  return s.length ? ' Puedes '+s.join(' o ')+'.' : '';
+}
+const _ocupCache = {};
+function invalidarOcupacion(){ for (const k in _ocupCache) delete _ocupCache[k]; }
+// Desde el día anterior (turnos nocturnos que llegan a la madrugada) hasta 2 días después
+async function cargarOcupacion(vehId, dias){
+  if (!vehId || !dias.length) return [];
+  const ds=[...dias].sort();
+  const desde=new Date(ds[0]+'T00:00:00'); desde.setDate(desde.getDate()-1);
+  const hasta=new Date(ds[ds.length-1]+'T00:00:00'); hasta.setDate(hasta.getDate()+2);
+  const key=vehId+'|'+desde.getTime()+'|'+hasta.getTime();
+  if (_ocupCache[key] && Date.now()-_ocupCache[key].t < 60000) return _ocupCache[key].data;
+  const data = await Api.ocupacionVehiculo(vehId, desde.toISOString(), hasta.toISOString());
+  if (data) _ocupCache[key]={ t:Date.now(), data };
+  return data; // null = la función SQL aún no está instalada
+}
+// cfg: { vehId, dias:[iso], st, railId, panelId }
+async function pintarOcupacion(cfg){
+  const panel=$(cfg.panelId), rail=$(cfg.railId); if (!panel) return;
+  const tok = panel._tok = (panel._tok||0)+1;
+  const ocup = await cargarOcupacion(cfg.vehId, cfg.dias);
+  if (tok!==panel._tok) return;                     // llegó una respuesta vieja
+  rail.querySelectorAll('button').forEach(b=>{ b.classList.remove('ocup'); b.removeAttribute('title'); });
+  if (!ocup || !cfg.vehId || !cfg.dias.length){ panel.style.display='none'; return; }
+  panel.style.display='block';
+  // Solo los turnos que tocan los días marcados (del día anterior, solo los que llegan a ellos)
+  const ds=[...cfg.dias].sort();
+  const ini0=new Date(ds[0]+'T00:00:00'), fin0=new Date(diaSiguienteISO(ds[ds.length-1])+'T00:00:00');
+  const visibles = ocup.filter(o=>new Date(o.inicio)<fin0 && new Date(o.fin)>ini0);
+  const ch = choques(rangosPlaneados(cfg.dias, cfg.st), ocup);
+  if (!visibles.length && !ch.length){
+    panel.className='ocup-panel ok';
+    panel.innerHTML='✓ El vehículo no tiene otros turnos esos días.';
+    return;
+  }
+  // Con un solo día marcado, tachar en la barra las horas ya ocupadas de ese día
+  if (ds.length===1){
+    rail.querySelectorAll('button').forEach(b=>{
+      const h0=new Date(ds[0]+'T'+HOURS[+b.dataset.i]+':00'), h1=new Date(h0.getTime()+36e5);
+      const o=visibles.find(o=>new Date(o.inicio)<h1 && new Date(o.fin)>h0);
+      if (o){ b.classList.add('ocup'); b.title='Ocupado: '+fmtRango(o)+' · '+quienOcup(o); }
+    });
+  }
+  const lista = [...new Map([...visibles, ...ch.flatMap(p=>p.con)].map(o=>[o.id,o])).values()]
+    .sort((a,b)=>new Date(a.inicio)-new Date(b.inicio));
+  panel.className='ocup-panel'+(ch.length?' bad':'');
+  panel.innerHTML =
+    (ch.length ? ch.map(p=>`⛔ <b>${fmtFecha(p.dia)}</b>: se cruza con ${p.con.map(fmtOcup).join(' y ')}.${sugerenciaChoque(p)}`).join('<br>')+'<hr>' : '')
+    + `<b>Horas ya ocupadas en este vehículo</b>${ds.length===1?' (tachadas arriba)':''}:<br>`
+    + lista.map(o=>'• '+fmtOcup(o)).join('<br>');
+}
+function ndOcupacion(){
+  pintarOcupacion({ vehId:$('ndVehiculo')?.value, dias:[...nd.dias], st:nd, railId:'ndHoras', panelId:'ndOcupacion' });
+}
+function acOcupacion(){
+  const f=$('acFecha')?.value;
+  pintarOcupacion({ vehId:$('acVehiculo')?.value, dias:f?[f]:[], st:ac, railId:'acHoras', panelId:'acOcupacion' });
+}
+
 function ndResumen(){
   const el=$('ndResumen');
+  ndOcupacion();
   if (nd.start===null){ el.innerHTML='Selecciona días y franja horaria.'; return; }
   const fin = nd.end!==null?HOURS[nd.end]:'…';
   const noct = nd.end!==null && nd.end<=nd.start;
@@ -1765,6 +1883,7 @@ function ndResumen(){
 }
 function acResumen(){
   const el=$('acResumen');
+  acOcupacion();
   if (ac.start===null){ el.innerHTML='Selecciona la franja.'; return; }
   const fin=ac.end!==null?HOURS[ac.end]:'…';
   el.innerHTML=`Franja: <b>${HOURS[ac.start]} → ${fin}</b>${ac.end!==null&&ac.end<=ac.start?' <b>🌙 turno partido: termina al día siguiente</b>':''}`;

@@ -150,6 +150,14 @@ La operación no para, así que un turno puede **empezar hoy en la noche y termi
 - **Fechas:** los rangos se muestran con el día de fin cuando cambia (*Jue 19/11 · 22:00 → Vie 20/11 06:00 🌙*). Los Excel traen *Fecha fin* y *Turno partido*.
 - **Validación y Reportería** siguen contando cada turno en el día en que empieza, para no contarlo dos veces.
 
+### Vehículos compartidos: horas ocupadas
+
+Si varios conductores comparten un vehículo, al subir disponibilidad el formulario muestra **qué horas ya tiene tomadas el vehículo** en los días marcados (de cualquier conductor, incluido el turno nocturno del día anterior que termina en la madrugada). Con un solo día marcado, esas horas aparecen **tachadas** en la barra.
+
+Si la franja elegida se cruza, dice exactamente con qué turno y sugiere una hora (ej. *Dom 6/12: se cruza con Sáb 5/12 · 22:00 → Dom 6/12 10:00 de Claudia Vanessa. Puedes empezar desde las 10:00.*). Si se marcaron varios días y solo algunos chocan, pregunta si guardar los demás.
+
+**Requiere ejecutar una vez** `supabase/patch_ocupacion_vehiculo.sql` en el SQL Editor (crea la función `ocupacion_vehiculo`; solo responde a staff o a conductores vinculados al vehículo y no expone documento, teléfono ni notas). Sin ese paso la app funciona igual, pero sin el detalle: guarda día por día y avisa qué días no se pudieron guardar.
+
 ## Exportar a Excel (Programación y Validación)
 
 Ambas pantallas tienen un botón **⬇ Exportar Excel** y un buscador (placa, conductor, documento, N° interno o localidad). El Excel contiene **lo que se ve en pantalla**: si hay una búsqueda activa, solo esos resultados.

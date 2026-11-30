@@ -128,6 +128,14 @@ tr:last-child td{border-bottom:none}
 .hour-rail button:hover{border-color:var(--amber);color:var(--text)}
 .hour-rail button.sel{background:var(--amber);color:var(--amber-ink);border-color:var(--amber)}
 .hour-rail button.mid{background:rgba(255,176,32,.22);color:var(--amber);border-color:transparent}
+/* Horas ya tomadas por otro turno del mismo vehículo */
+.hour-rail button.ocup{background:repeating-linear-gradient(45deg,rgba(255,93,93,.16) 0 6px,transparent 6px 12px);color:#ff9a9a;text-decoration:line-through;border-color:rgba(255,93,93,.35)}
+.hour-rail button.ocup.sel,.hour-rail button.ocup.mid{border:2px solid var(--red)}
+.ocup-panel{margin-top:12px;padding:10px 14px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);font-size:13px;color:var(--muted);line-height:1.7}
+.ocup-panel b{color:var(--text)}
+.ocup-panel.ok{color:var(--green)}
+.ocup-panel.bad{border-left:3px solid var(--red);color:var(--text)}
+.ocup-panel hr{border:0;border-top:1px solid var(--line);margin:8px 0}
 .days-rail{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
 .days-rail button{background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:8px 13px;font-weight:600;font-size:13px}
 .days-rail button.sel{background:var(--amber);color:var(--amber-ink);border-color:var(--amber)}
@@ -245,7 +253,7 @@ tr:last-child td{border-bottom:none}
       <div class="page-h"><div><h2>Subir disponibilidad</h2><div class="sub">Marca los días y la franja horaria en que puedes operar</div></div></div>
       <div class="card">
         <label>Vehículo</label>
-        <select id="ndVehiculo" style="max-width:320px"></select>
+        <select id="ndVehiculo" style="max-width:320px" onchange="ndResumen()"></select>
         <p class="note">Solo aparecen los vehículos a los que estás vinculado. Si falta uno, pide al coordinador que te vincule.</p>
 
         <label>Días</label>
@@ -258,6 +266,7 @@ tr:last-child td{border-bottom:none}
 
         <label>Hora de inicio → hora de fin</label>
         <div class="hour-rail" id="ndHoras"></div>
+        <div class="ocup-panel" id="ndOcupacion" style="display:none"></div>
         <p class="note">Toca la hora de inicio y luego la de fin. Si la hora de fin es menor o igual a la de inicio, el turno es <b>partido</b>: empieza el día marcado y termina al día siguiente (ej. 22:00 → 06:00). Cada día marcado es el día en que <b>empieza</b> el turno.</p>
 
         <label for="ndNotas">Notas (opcional)</label>
@@ -346,11 +355,12 @@ tr:last-child td{border-bottom:none}
         <label>Conductor</label>
         <select id="acConductor" style="max-width:420px" onchange="UI.acCargarVehiculos()"></select>
         <label>Vehículo (vinculado a ese conductor)</label>
-        <select id="acVehiculo" style="max-width:320px"></select>
-        <label>Fecha</label><input type="date" id="acFecha" style="max-width:220px">
+        <select id="acVehiculo" style="max-width:320px" onchange="acResumen()"></select>
+        <label>Fecha</label><input type="date" id="acFecha" style="max-width:220px" onchange="acResumen()">
         <label>Localidad</label><select id="acLoc" style="max-width:320px"></select>
         <label>Franja horaria</label>
         <div class="hour-rail" id="acHoras"></div>
+        <div class="ocup-panel" id="acOcupacion" style="display:none"></div>
         <label for="acNotas">Notas</label><textarea id="acNotas" rows="2"></textarea>
         <div class="summary" id="acResumen">Selecciona la franja.</div>
         <div style="margin-top:16px"><button class="btn btn-amber" style="width:auto" onclick="UI.crearDispAnalista()">Crear (queda validada)</button></div>
