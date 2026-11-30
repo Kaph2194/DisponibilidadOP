@@ -50,7 +50,7 @@ const Api = {
   friendly(error){
     const m = error?.message || '';
     if (m.includes('excl_vehiculo_horario'))
-      return '⛔ Ese vehículo ya tiene una disponibilidad que se cruza con ese horario (otro conductor u otro turno).';
+      return '⛔ Ese vehículo ya tiene un turno que se cruza con ese horario: puede ser de otro conductor que comparte el vehículo, o un turno nocturno del día anterior que termina en la madrugada.';
     if (m.includes('excl_conductor_horario'))
       return '⛔ Ese conductor ya tiene una disponibilidad que se cruza con ese horario (en este u otro vehículo).';
     if (m.includes('no está vinculado'))
@@ -206,6 +206,23 @@ const Api = {
       from += PAGE;
     }
     return all;
+  },
+
+  // Turnos activos de un vehículo (de cualquier conductor) que se cruzan con [desde, hasta).
+  // Requiere supabase/patch_ocupacion_vehiculo.sql. Si la función aún no existe
+  // devuelve null y la app sigue funcionando como antes (solo sin el detalle).
+  async ocupacionVehiculo(vehiculoId, desdeISO, hastaISO) {
+    if (!vehiculoId) return [];
+    if (this._sinOcupacion) return null; // la función no está instalada: no reintentar en cada clic
+    const { data, error } = await sb.rpc('ocupacion_vehiculo', {
+      p_vehiculo: vehiculoId, p_desde: desdeISO, p_hasta: hastaISO
+    });
+    if (error) {
+      console.warn('ocupacion_vehiculo:', error.message);
+      if (error.code === 'PGRST202' || /does not exist|could not find/i.test(error.message||'')) this._sinOcupacion = true;
+      return null;
+    }
+    return data || [];
   },
 
   async crearDisponibilidades(rows) {
@@ -440,7 +457,9 @@ const Api = {
                  vehiculos!inner(placa, tipo_vehiculo, numero_interno),
                  asignaciones(id, servicio, zona, notas, estado, inicio, fin, observacion_baja, asignada_por)`)
         .eq('estado', 'validada')
-        .gte('inicio', desdeISO).lt('inicio', hastaISO)
+        // Operación 24/7: todo turno que se cruce con el día, incluidos los que
+        // empezaron la noche anterior y terminan en la madrugada de este día
+        .lt('inicio', hastaISO).gt('fin', desdeISO)
         .neq('asignaciones.estado', 'cancelada')
         .order('inicio').range(from, from + PAGE - 1);
       if (error) { console.error('lean error:', error.message); break; }
