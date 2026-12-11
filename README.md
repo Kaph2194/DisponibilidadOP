@@ -158,6 +158,26 @@ Si la franja elegida se cruza, dice exactamente con qué turno y sugiere una hor
 
 **Requiere ejecutar una vez** `supabase/patch_ocupacion_vehiculo.sql` en el SQL Editor (crea la función `ocupacion_vehiculo`; solo responde a staff o a conductores vinculados al vehículo y no expone documento, teléfono ni notas). Sin ese paso la app funciona igual, pero sin el detalle: guarda día por día y avisa qué días no se pudieron guardar.
 
+## Cupos por franja (bloquear horarios cuando ya hay suficientes carros)
+
+En **Programación → 🔒 Cupos por franja** (coordinador, jefe y admin) se definen franjas con un cupo de carros. Ejemplo:
+
+| Franja | Horario | Cupo |
+|---|---|---|
+| Día | 07:00 → 19:00 | 20 |
+| Noche | 19:00 → 07:00 | 30 |
+
+Cuando un día ya hay **20 carros distintos** con disponibilidad (pendiente o validada) que toca la franja *Día*, los conductores **ya no pueden subir disponibilidades que toquen 07:00–19:00 ese día**; solo queda abierto 19:00 → 07:00 (y al revés si se llena la *Noche*).
+
+- **Conductor:** las horas bloqueadas aparecen con 🔒 en la barra y no se puede empezar en ellas (sí se puede *terminar* a las 07:00). El panel muestra cada franja con su ocupación (ej. *Día: 20/20 carros · 🔒 lleno*) y sugiere el horario abierto.
+- **Carro que ya cuenta** en la franja: puede subir otro turno ahí (no suma un carro nuevo).
+- **Staff** (analista, coordinador, jefe, admin): recibe el aviso y puede crear la disponibilidad como **excepción**.
+- **Programación** muestra el estado de cada franja del día (ej. *🔒 Día 07:00–19:00 · 20/20 lleno*).
+- Las franjas se pueden **pausar** sin borrarlas. Validar, rechazar o cancelar nunca se bloquea; cancelar o rechazar libera cupo.
+- El bloqueo está **en la base de datos** (no se puede saltar desde la app) y evita que dos conductores tomen el último cupo al mismo tiempo.
+
+**Requiere ejecutar una vez** `supabase/patch_cupos_franja.sql` en el SQL Editor. Mientras no haya franjas creadas, no bloquea nada.
+
 ## Exportar a Excel (Programación y Validación)
 
 Ambas pantallas tienen un botón **⬇ Exportar Excel** y un buscador (placa, conductor, documento, N° interno o localidad). El Excel contiene **lo que se ve en pantalla**: si hay una búsqueda activa, solo esos resultados.

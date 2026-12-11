@@ -51,6 +51,12 @@ const Api = {
     const m = error?.message || '';
     if (m.includes('excl_vehiculo_horario'))
       return '⛔ Ese vehículo ya tiene un turno que se cruza con ese horario: puede ser de otro conductor que comparte el vehículo, o un turno nocturno del día anterior que termina en la madrugada.';
+    if (m.includes('CUPO_LLENO')) {
+      // CUPO_LLENO|nombre|AAAA-MM-DD|HH:MI|HH:MI|ocupados|cupo
+      const [, nombre, fecha, hi, hf, n, cupo] = m.slice(m.indexOf('CUPO_LLENO')).split('|');
+      const f = fecha ? fecha.split('-').reverse().slice(0,2).join('/') : '';
+      return `🔒 Cupo lleno: la franja ${nombre} (${hi}–${hf}) del ${f} ya tiene ${n} de ${parseInt(cupo)} carros. Sube tu disponibilidad fuera de ese horario.`;
+    }
     if (m.includes('excl_conductor_horario'))
       return '⛔ Ese conductor ya tiene una disponibilidad que se cruza con ese horario (en este u otro vehículo).';
     if (m.includes('no está vinculado'))
@@ -224,6 +230,32 @@ const Api = {
     }
     return data || [];
   },
+
+  // ── Cupos por franja (supabase/patch_cupos_franja.sql) ──
+  // Estado de cada franja activa por día en [desde, hasta). null si la función no está instalada.
+  async estadoCupos(desdeISO, hastaISO, vehiculoId) {
+    if (this._sinCupos) return null;
+    const { data, error } = await sb.rpc('estado_cupos', { p_desde: desdeISO, p_hasta: hastaISO, p_vehiculo: vehiculoId || null });
+    if (error) {
+      console.warn('estado_cupos:', error.message);
+      if (error.code === 'PGRST202' || /does not exist|could not find/i.test(error.message||'')) this._sinCupos = true;
+      return null;
+    }
+    return data || [];
+  },
+  async listCupos() {
+    const { data, error } = await sb.from('cupos_franja').select('*').order('hora_inicio');
+    if (error) { console.warn('cupos_franja:', error.message); return null; }
+    return data || [];
+  },
+  async guardarCupo(c) {
+    const me = await this.getSession();
+    const row = { nombre: c.nombre, hora_inicio: c.hora_inicio, hora_fin: c.hora_fin, cupo: c.cupo,
+                  activo: c.activo, updated_by: me?.user?.id, updated_at: new Date().toISOString() };
+    return c.id ? sb.from('cupos_franja').update(row).eq('id', c.id)
+                : sb.from('cupos_franja').insert(row);
+  },
+  async borrarCupo(id) { return sb.from('cupos_franja').delete().eq('id', id); },
 
   async crearDisponibilidades(rows) {
     const me = await this.getSession();

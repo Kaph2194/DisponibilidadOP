@@ -831,9 +831,96 @@ const UI = {
     $('prPendientes').innerHTML = '<div class="loading"><span class="spin"></span>Cargando…</div>';
     // Todos los roles usan la consulta lean en programación (más rápida)
     // Solo la Reportería usa la vista completa con docs/cartera
-    UI._prAll = await Api.disponibilidadesRangoLean(d1,d2);
+    const [todas, cupos] = await Promise.all([
+      Api.disponibilidadesRangoLean(d1,d2),
+      Api.estadoCupos(new Date(d1).toISOString(), new Date(d2).toISOString(), null)
+    ]);
+    UI._prAll = todas;
     UI._prFecha = fechaSel;
+    UI.renderCuposDia(fechaSel, cupos);
     UI.renderProgramacion();
+  },
+
+  // ══════════ Cupos por franja ══════════
+  puedeGestionarCupos(){ return ['coordinador','jefe','admin'].includes(ME?.profile?.role); },
+
+  // Chips con el estado de cada franja del día en Programación
+  renderCuposDia(fecha, cupos){
+    const el=$('prCupos'); if (!el) return;
+    if ($('btnCupos')) $('btnCupos').style.display = UI.puedeGestionarCupos() ? '' : 'none';
+    const delDia = (cupos||[]).filter(c=>c.fecha===fecha);
+    if (!delDia.length){ el.innerHTML=''; el.style.display='none'; return; }
+    el.style.display='flex';
+    el.innerHTML = '<span class="cupos-tit">Cupos por franja:</span>' + delDia.map(c=>{
+      const pct = Math.min(100, Math.round(c.ocupados*100/c.cupo));
+      return `<span class="cupo-chip ${c.lleno?'lleno':pct>=80?'casi':''}" title="${c.lleno?'Lleno: los conductores ya no pueden subir disponibilidad en esta franja':'Carros con disponibilidad en la franja / cupo'}">
+        ${c.lleno?'🔒 ':''}<b>${escHtml(c.nombre)}</b> ${fmtHora(c.inicio)}–${fmtHora(c.fin)} · ${c.ocupados}/${c.cupo}${c.lleno?' lleno':''}
+        <i style="width:${pct}%"></i></span>`;
+    }).join('');
+  },
+
+  async abrirCupos(){
+    UI.cupoLimpiar();
+    $('mCupos').classList.add('on');
+    await UI.renderCupos();
+  },
+
+  async renderCupos(){
+    const lista = await Api.listCupos();
+    const el = $('mCuposLista');
+    if (lista===null){
+      el.innerHTML = '<div class="empty">⚠ Falta ejecutar <b>supabase/patch_cupos_franja.sql</b> en Supabase.</div>';
+      return;
+    }
+    UI._cupos = lista;
+    el.innerHTML = lista.length ? lista.map(c=>`<div class="item" style="padding:10px 12px">
+        <div class="info"><div class="t1">${c.activo?'':'⏸ '}${escHtml(c.nombre)} · ${c.hora_inicio.slice(0,5)} → ${c.hora_fin.slice(0,5)}${c.hora_fin<=c.hora_inicio?' 🌙':''}</div>
+          <div class="t2">Cupo: <b>${c.cupo}</b> carros${c.activo?'':' · <span style="color:var(--amber)">desactivada</span>'}</div></div>
+        <div class="acts">
+          <button class="btn btn-ghost sm" onclick="UI.cupoActivar('${c.id}',${!c.activo})">${c.activo?'Pausar':'Activar'}</button>
+          <button class="btn btn-ghost sm" onclick="UI.cupoEditar('${c.id}')">Editar</button>
+          <button class="btn btn-red-o sm" onclick="UI.cupoBorrar('${c.id}')">Eliminar</button>
+        </div></div>`).join('')
+      : '<div class="empty">Aún no hay franjas con cupo. Crea la primera abajo.</div>';
+  },
+
+  cupoLimpiar(){
+    $('mcId').value=''; $('mcNombre').value=''; $('mcIni').value='07:00'; $('mcFin').value='19:00'; $('mcCupo').value='';
+    $('mcGuardar').textContent='Agregar franja';
+  },
+  cupoEditar(id){
+    const c=(UI._cupos||[]).find(x=>x.id===id); if (!c) return;
+    $('mcId').value=c.id; $('mcNombre').value=c.nombre; $('mcIni').value=c.hora_inicio.slice(0,5);
+    $('mcFin').value=c.hora_fin.slice(0,5); $('mcCupo').value=c.cupo;
+    $('mcGuardar').textContent='Guardar cambios';
+  },
+  async cupoGuardar(){
+    const c = { id:$('mcId').value||null, nombre:$('mcNombre').value.trim(), hora_inicio:$('mcIni').value,
+                hora_fin:$('mcFin').value, cupo:parseInt($('mcCupo').value,10) };
+    if (!c.nombre) return toast('Ponle un nombre a la franja (ej. Día)', true);
+    if (!c.hora_inicio || !c.hora_fin) return toast('Indica hora de inicio y de fin', true);
+    if (c.hora_inicio===c.hora_fin) return toast('La hora de inicio y la de fin no pueden ser iguales', true);
+    if (!(c.cupo>0)) return toast('El cupo debe ser un número de carros mayor que 0', true);
+    const previo = (UI._cupos||[]).find(x=>x.id===c.id);
+    c.activo = previo ? previo.activo : true;
+    const { error } = await Api.guardarCupo(c);
+    if (error) return toast(Api.friendly(error), true);
+    toast(c.id?'Franja actualizada ✓':'Franja creada ✓');
+    invalidarOcupacion(); UI.cupoLimpiar(); await UI.renderCupos(); UI.loadProgramacion();
+  },
+  async cupoActivar(id, activo){
+    const c=(UI._cupos||[]).find(x=>x.id===id); if (!c) return;
+    const { error } = await Api.guardarCupo({ ...c, activo });
+    if (error) return toast(Api.friendly(error), true);
+    toast(activo?'Franja activada ✓':'Franja pausada: ya no bloquea'); invalidarOcupacion();
+    await UI.renderCupos(); UI.loadProgramacion();
+  },
+  async cupoBorrar(id){
+    const c=(UI._cupos||[]).find(x=>x.id===id);
+    if (!confirm(`¿Eliminar la franja "${c?.nombre||''}"? Dejará de bloquear.`)) return;
+    const { error } = await Api.borrarCupo(id);
+    if (error) return toast(Api.friendly(error), true);
+    toast('Franja eliminada'); invalidarOcupacion(); await UI.renderCupos(); UI.loadProgramacion();
   },
 
   // Divide las disponibilidades del día en "sin asignar" (o con horas libres) y "asignadas"
@@ -1728,35 +1815,48 @@ const UI = {
   }
 };
 
-// Guarda disponibilidades verificando antes la ocupación del vehículo.
-// items: [{ dia, row }]. Si unos días chocan y otros no, pregunta si guardar los que sí caben.
+// Guarda disponibilidades verificando antes la ocupación del vehículo y los cupos por franja.
+// items: [{ dia, row }]. Si unos días no se pueden y otros sí, pregunta si guardar los que caben.
+// El staff puede crear excepciones a un cupo lleno (la base de datos se lo permite).
 // Devuelve true si se guardó al menos uno.
 async function guardarConVerificacion(vehId, items, st, repintar){
   invalidarOcupacion();
-  const ocup = await cargarOcupacion(vehId, items.map(x=>x.dia));
+  const dias = items.map(x=>x.dia);
+  const { ocup, cupos } = await cargarBloqueos(vehId, dias);
+  const esStaff = ME?.profile?.role && ME.profile.role!=='conductor';
   let aGuardar = items;
-  if (ocup){
-    const ch = choques(rangosPlaneados(items.map(x=>x.dia), st), ocup);
-    if (ch.length){
-      repintar();
-      const malos = new Set(ch.map(p=>p.dia));
-      const det = ch.map(p=>`• ${fmtFecha(p.dia)}: se cruza con ${p.con.map(o=>fmtRango(o)+' de '+quienOcup(o)).join(' y ')}.${sugerenciaChoque(p)}`).join('\n');
-      if (malos.size===items.length){
-        toast('⛔ El vehículo ya está ocupado en ese horario. Mira el detalle debajo de las horas.', true);
-        return false;
-      }
-      if (!confirm(`Estos días se cruzan con otro turno del vehículo y NO se pueden guardar:\n\n${det}\n\n¿Guardar solo los otros ${items.length-malos.size} día(s)?`)) return false;
-      aGuardar = items.filter(x=>!malos.has(x.dia));
+  const ch = choques(rangosPlaneados(dias, st), [...(ocup||[]), ...cuposLlenos(cupos)]);
+  if (ch.length){
+    repintar();
+    const linea = p=>`• ${fmtFecha(p.dia)}: ${p.con.map(o=>o.cupo ? quienOcup(o)+' '+fmtRango(o) : 'se cruza con '+fmtRango(o)+' de '+quienOcup(o)).join(' y ')}.${sugerenciaChoque(p)}`;
+    const real = new Set(ch.filter(p=>p.con.some(o=>!o.cupo)).map(p=>p.dia));
+    const soloCupo = ch.filter(p=>!real.has(p.dia));
+    const excluir = new Set(real);
+    if (soloCupo.length){
+      if (esStaff){
+        if (!confirm(`🔒 Cupo lleno:\n\n${soloCupo.map(linea).join('\n')}\n\nLos conductores ya no pueden subir en esa franja. Como staff puedes crear una excepción.\n\n¿Crear de todas formas?`))
+          soloCupo.forEach(p=>excluir.add(p.dia));
+      } else soloCupo.forEach(p=>excluir.add(p.dia));
+    }
+    if (excluir.size===items.length){
+      toast(real.size ? '⛔ El vehículo ya está ocupado en ese horario. Mira el detalle debajo de las horas.'
+                      : '🔒 Cupo lleno en esa franja. Mira debajo de las horas qué horario sigue abierto.', true);
+      return false;
+    }
+    if (excluir.size){
+      const det = ch.filter(p=>excluir.has(p.dia)).map(linea).join('\n');
+      if (!confirm(`Estos días NO se pueden guardar:\n\n${det}\n\n¿Guardar solo los otros ${items.length-excluir.size} día(s)?`)) return false;
+      aGuardar = items.filter(x=>!excluir.has(x.dia));
     }
   }
   const { error } = await Api.crearDisponibilidades(aGuardar.map(x=>x.row));
-  // Si algo choca (función SQL no instalada, o alguien guardó justo antes), guardar día por día
-  if (error && aGuardar.length>1 && /excl_/.test(error.message||'')){
+  // Si algo choca (funciones SQL no instaladas, o alguien guardó justo antes), guardar día por día
+  if (error && aGuardar.length>1 && /excl_|CUPO_LLENO/.test(error.message||'')){
     const ok=[], fallo=[];
     for (const x of aGuardar){ const r=await Api.crearDisponibilidades([x.row]); (r.error?fallo:ok).push(x.dia); }
     invalidarOcupacion(); repintar();
     if (!ok.length){ toast(Api.friendly(error), true); return false; }
-    toast(`${ok.length} día(s) guardado(s) ✓ · No se pudo: ${fallo.map(fmtFecha).join(', ')} (se cruza con otro turno)`, true);
+    toast(`${ok.length} día(s) guardado(s) ✓ · No se pudo: ${fallo.map(fmtFecha).join(', ')} (se cruza con otro turno o el cupo está lleno)`, true);
     return true;
   }
   invalidarOcupacion();
@@ -1772,7 +1872,11 @@ function buildHourRail(elId, state, onChange){
   el.querySelectorAll('button').forEach(b=>{
     b.onclick=()=>{
       const i=+b.dataset.i;
-      if (state.start===null || (state.start!==null && state.end!==null)){ state.start=i; state.end=null; }
+      const empieza = state.start===null || (state.start!==null && state.end!==null);
+      // Terminar a esa hora sí se puede (ej. 19:00 → 07:00 con "Día" lleno); empezar no
+      if (empieza && b.classList.contains('bloq') && ME?.profile?.role==='conductor')
+        return toast('🔒 '+(b.title||'Esa hora está bloqueada por cupo lleno'), true);
+      if (empieza){ state.start=i; state.end=null; }
       else state.end=i;
       paintRail(el, state); onChange();
     };
@@ -1782,10 +1886,10 @@ function buildHourRail(elId, state, onChange){
 function paintRail(el, state){
   el.querySelectorAll('button').forEach(b=>{
     const i=+b.dataset.i;
-    b.className='';
-    if (i===state.start || i===state.end) b.className='sel';
+    b.classList.remove('sel','mid');
+    if (i===state.start || i===state.end) b.classList.add('sel');
     else if (state.start!==null && state.end!==null){
-      if (state.end>state.start ? (i>state.start&&i<state.end) : (i>state.start||i<state.end)) b.className='mid';
+      if (state.end>state.start ? (i>state.start&&i<state.end) : (i>state.start||i<state.end)) b.classList.add('mid');
     }
   });
 }
@@ -1804,8 +1908,20 @@ function choques(planeados, ocup){
   return planeados.map(p=>({ ...p, con:(ocup||[]).filter(o=>new Date(o.inicio)<p.fin && new Date(o.fin)>p.inicio) }))
     .filter(p=>p.con.length);
 }
-function quienOcup(o){ return o.es_mio ? 'tu propio turno' : (o.conductor||'otro conductor'); }
-function fmtOcup(o){ return `${fmtRango(o)} · <b>${escHtml(quienOcup(o))}</b> (${ESTADO_LBL[o.estado]||escHtml(o.estado)})`; }
+function quienOcup(o){
+  if (o.cupo) return `cupo lleno de la franja ${o.nombre} (${o.ocupados}/${o.max} carros)`;
+  return o.es_mio ? 'tu propio turno' : (o.conductor||'otro conductor');
+}
+function fmtOcup(o){
+  if (o.cupo) return `🔒 ${fmtRango(o)} · <b>${escHtml(quienOcup(o))}</b>`;
+  return `${fmtRango(o)} · <b>${escHtml(quienOcup(o))}</b> (${ESTADO_LBL[o.estado]||escHtml(o.estado)})`;
+}
+// Instancias de franja llenas que bloquean a ESTE carro (si ya cuenta en la franja, no lo bloquean)
+function cuposLlenos(cupos){
+  return (cupos||[]).filter(c=>c.lleno && !c.vehiculo_ya_cuenta).map(c=>({
+    id:'cupo:'+c.cupo_id+':'+c.fecha, cupo:true, inicio:c.inicio, fin:c.fin,
+    nombre:c.nombre, ocupados:c.ocupados, max:c.cupo, fecha:c.fecha }));
+}
 function sugerenciaChoque(p){
   const antes = p.con.filter(o=>new Date(o.inicio)<=p.inicio);
   const despues = p.con.filter(o=>new Date(o.inicio)>p.inicio);
@@ -1816,52 +1932,88 @@ function sugerenciaChoque(p){
 }
 const _ocupCache = {};
 function invalidarOcupacion(){ for (const k in _ocupCache) delete _ocupCache[k]; }
-// Desde el día anterior (turnos nocturnos que llegan a la madrugada) hasta 2 días después
-async function cargarOcupacion(vehId, dias){
-  if (!vehId || !dias.length) return [];
+function _rangoConsulta(dias){
   const ds=[...dias].sort();
   const desde=new Date(ds[0]+'T00:00:00'); desde.setDate(desde.getDate()-1);
   const hasta=new Date(ds[ds.length-1]+'T00:00:00'); hasta.setDate(hasta.getDate()+2);
-  const key=vehId+'|'+desde.getTime()+'|'+hasta.getTime();
+  return [desde, hasta];
+}
+// Turnos del vehículo desde el día anterior (turnos nocturnos que llegan a la madrugada) hasta 2 días después
+async function cargarOcupacion(vehId, dias){
+  if (!vehId || !dias.length) return [];
+  const [desde, hasta] = _rangoConsulta(dias);
+  const key='o|'+vehId+'|'+desde.getTime()+'|'+hasta.getTime();
   if (_ocupCache[key] && Date.now()-_ocupCache[key].t < 60000) return _ocupCache[key].data;
   const data = await Api.ocupacionVehiculo(vehId, desde.toISOString(), hasta.toISOString());
   if (data) _ocupCache[key]={ t:Date.now(), data };
   return data; // null = la función SQL aún no está instalada
 }
+// Estado de los cupos por franja en esos días (null = función no instalada)
+async function cargarCupos(vehId, dias){
+  if (!dias.length) return [];
+  const [desde, hasta] = _rangoConsulta(dias);
+  const key='c|'+(vehId||'')+'|'+desde.getTime()+'|'+hasta.getTime();
+  if (_ocupCache[key] && Date.now()-_ocupCache[key].t < 60000) return _ocupCache[key].data;
+  const data = await Api.estadoCupos(desde.toISOString(), hasta.toISOString(), vehId||null);
+  if (data) _ocupCache[key]={ t:Date.now(), data };
+  return data;
+}
+async function cargarBloqueos(vehId, dias){
+  const [ocup, cupos] = await Promise.all([cargarOcupacion(vehId, dias), cargarCupos(vehId, dias)]);
+  return { ocup, cupos };
+}
 // cfg: { vehId, dias:[iso], st, railId, panelId }
 async function pintarOcupacion(cfg){
   const panel=$(cfg.panelId), rail=$(cfg.railId); if (!panel) return;
   const tok = panel._tok = (panel._tok||0)+1;
-  const ocup = await cargarOcupacion(cfg.vehId, cfg.dias);
+  const { ocup, cupos } = (cfg.vehId && cfg.dias.length) ? await cargarBloqueos(cfg.vehId, cfg.dias) : {};
   if (tok!==panel._tok) return;                     // llegó una respuesta vieja
-  rail.querySelectorAll('button').forEach(b=>{ b.classList.remove('ocup'); b.removeAttribute('title'); });
-  if (!ocup || !cfg.vehId || !cfg.dias.length){ panel.style.display='none'; return; }
+  rail.querySelectorAll('button').forEach(b=>{ b.classList.remove('ocup','bloq'); b.removeAttribute('title'); });
+  if ((!ocup && !cupos) || !cfg.vehId || !cfg.dias.length){ panel.style.display='none'; return; }
   panel.style.display='block';
-  // Solo los turnos que tocan los días marcados (del día anterior, solo los que llegan a ellos)
+  const esStaff = ME?.profile?.role && ME.profile.role!=='conductor';
+  // Solo lo que toca los días marcados (del día anterior, solo lo que llega a ellos)
   const ds=[...cfg.dias].sort();
   const ini0=new Date(ds[0]+'T00:00:00'), fin0=new Date(diaSiguienteISO(ds[ds.length-1])+'T00:00:00');
-  const visibles = ocup.filter(o=>new Date(o.inicio)<fin0 && new Date(o.fin)>ini0);
-  const ch = choques(rangosPlaneados(cfg.dias, cfg.st), ocup);
-  if (!visibles.length && !ch.length){
+  const toca = o=>new Date(o.inicio)<fin0 && new Date(o.fin)>ini0;
+  const visibles = (ocup||[]).filter(toca);
+  const llenos = cuposLlenos(cupos).filter(toca);
+  const cuposDia = (cupos||[]).filter(toca);
+  const ch = choques(rangosPlaneados(cfg.dias, cfg.st), [...(ocup||[]), ...cuposLlenos(cupos)]);
+
+  // Con un solo día marcado: horas tachadas (otro turno del carro) y con candado (cupo lleno)
+  if (ds.length===1){
+    rail.querySelectorAll('button').forEach(b=>{
+      const h0=new Date(ds[0]+'T'+HOURS[+b.dataset.i]+':00'), h1=new Date(h0.getTime()+36e5);
+      const en = o=>new Date(o.inicio)<h1 && new Date(o.fin)>h0;
+      const o=visibles.find(en), c=llenos.find(en);
+      if (o){ b.classList.add('ocup'); b.title='Ocupado: '+fmtRango(o)+' · '+quienOcup(o); }
+      else if (c){ b.classList.add('bloq'); b.title='Cupo lleno: franja '+c.nombre+' '+fmtRango(c)+' ('+c.ocupados+'/'+c.max+' carros)'; }
+    });
+  }
+
+  const partes = [];
+  if (ch.length) partes.push(ch.map(p=>{
+    const soloCupo = p.con.every(o=>o.cupo);
+    const ic = soloCupo ? '🔒' : '⛔';
+    const txt = p.con.map(o=>o.cupo ? `la franja <b>${escHtml(o.nombre)}</b> tiene el cupo lleno (${o.ocupados}/${o.max} carros, ${fmtRango(o)})` : 'se cruza con '+fmtOcup(o)).join(' y ');
+    const extra = soloCupo && esStaff ? ' <i>Como staff puedes crear una excepción.</i>' : '';
+    return `${ic} <b>${fmtFecha(p.dia)}</b>: ${txt}.${sugerenciaChoque(p)}${extra}`;
+  }).join('<br>'));
+  if (cuposDia.length) partes.push('<b>Cupos por franja</b>' + (llenos.length&&ds.length===1?' (🔒 en la barra)':'') + ':<br>'
+    + cuposDia.map(c=>`• ${fmtRango(c)} · ${escHtml(c.nombre)}: <b>${c.ocupados}/${c.cupo}</b> carros`
+        + (c.lleno ? (c.vehiculo_ya_cuenta ? ' · lleno, pero este carro ya cuenta: puede subir' : ' · 🔒 <b>lleno</b>') : '')).join('<br>'));
+  if (visibles.length) partes.push(`<b>Horas ya ocupadas en este vehículo</b>${ds.length===1?' (tachadas arriba)':''}:<br>`
+    + visibles.sort((a,b)=>new Date(a.inicio)-new Date(b.inicio)).map(o=>'• '+fmtOcup(o)).join('<br>'));
+  if (!partes.length){
+    // Sin datos de ocupación (función no instalada) no podemos afirmar que esté libre
+    if (!ocup){ panel.style.display='none'; return; }
     panel.className='ocup-panel ok';
     panel.innerHTML='✓ El vehículo no tiene otros turnos esos días.';
     return;
   }
-  // Con un solo día marcado, tachar en la barra las horas ya ocupadas de ese día
-  if (ds.length===1){
-    rail.querySelectorAll('button').forEach(b=>{
-      const h0=new Date(ds[0]+'T'+HOURS[+b.dataset.i]+':00'), h1=new Date(h0.getTime()+36e5);
-      const o=visibles.find(o=>new Date(o.inicio)<h1 && new Date(o.fin)>h0);
-      if (o){ b.classList.add('ocup'); b.title='Ocupado: '+fmtRango(o)+' · '+quienOcup(o); }
-    });
-  }
-  const lista = [...new Map([...visibles, ...ch.flatMap(p=>p.con)].map(o=>[o.id,o])).values()]
-    .sort((a,b)=>new Date(a.inicio)-new Date(b.inicio));
   panel.className='ocup-panel'+(ch.length?' bad':'');
-  panel.innerHTML =
-    (ch.length ? ch.map(p=>`⛔ <b>${fmtFecha(p.dia)}</b>: se cruza con ${p.con.map(fmtOcup).join(' y ')}.${sugerenciaChoque(p)}`).join('<br>')+'<hr>' : '')
-    + `<b>Horas ya ocupadas en este vehículo</b>${ds.length===1?' (tachadas arriba)':''}:<br>`
-    + lista.map(o=>'• '+fmtOcup(o)).join('<br>');
+  panel.innerHTML = partes.join('<hr>');
 }
 function ndOcupacion(){
   pintarOcupacion({ vehId:$('ndVehiculo')?.value, dias:[...nd.dias], st:nd, railId:'ndHoras', panelId:'ndOcupacion' });
