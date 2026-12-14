@@ -885,18 +885,18 @@ const UI = {
   },
 
   cupoLimpiar(){
-    $('mcId').value=''; $('mcNombre').value=''; $('mcIni').value='07:00'; $('mcFin').value='19:00'; $('mcCupo').value='';
-    $('mcGuardar').textContent='Agregar franja';
+    $('cfId').value=''; $('cfNombre').value=''; $('cfIni').value='07:00'; $('cfFin').value='19:00'; $('cfCupo').value='';
+    $('cfGuardar').textContent='Agregar franja';
   },
   cupoEditar(id){
     const c=(UI._cupos||[]).find(x=>x.id===id); if (!c) return;
-    $('mcId').value=c.id; $('mcNombre').value=c.nombre; $('mcIni').value=c.hora_inicio.slice(0,5);
-    $('mcFin').value=c.hora_fin.slice(0,5); $('mcCupo').value=c.cupo;
-    $('mcGuardar').textContent='Guardar cambios';
+    $('cfId').value=c.id; $('cfNombre').value=c.nombre; $('cfIni').value=c.hora_inicio.slice(0,5);
+    $('cfFin').value=c.hora_fin.slice(0,5); $('cfCupo').value=c.cupo;
+    $('cfGuardar').textContent='Guardar cambios';
   },
   async cupoGuardar(){
-    const c = { id:$('mcId').value||null, nombre:$('mcNombre').value.trim(), hora_inicio:$('mcIni').value,
-                hora_fin:$('mcFin').value, cupo:parseInt($('mcCupo').value,10) };
+    const c = { id:$('cfId').value||null, nombre:$('cfNombre').value.trim(), hora_inicio:$('cfIni').value,
+                hora_fin:$('cfFin').value, cupo:parseInt($('cfCupo').value,10) };
     if (!c.nombre) return toast('Ponle un nombre a la franja (ej. Día)', true);
     if (!c.hora_inicio || !c.hora_fin) return toast('Indica hora de inicio y de fin', true);
     if (c.hora_inicio===c.hora_fin) return toast('La hora de inicio y la de fin no pueden ser iguales', true);

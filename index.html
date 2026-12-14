@@ -713,16 +713,16 @@ tr:last-child td{border-bottom:none}
     <p class="sub">Cuando un día ya hay ese número de carros con disponibilidad en la franja, los conductores no pueden subir más en esas horas; solo quedan abiertas las demás. Ej.: <b>Día 07:00 → 19:00, cupo 20</b>: con 20 carros, solo se puede subir de 19:00 a 07:00.</p>
     <div id="mCuposLista" style="display:flex;flex-direction:column;gap:8px;margin:12px 0"></div>
     <div class="card" style="padding:14px;margin:0">
-      <input type="hidden" id="mcId">
-      <label>Nombre</label><input id="mcNombre" placeholder="Ej. Día, Noche, Madrugada">
+      <input type="hidden" id="cfId">
+      <label>Nombre</label><input id="cfNombre" placeholder="Ej. Día, Noche, Madrugada">
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
-        <div><label>Desde</label><input type="time" id="mcIni" step="1800"></div>
-        <div><label>Hasta</label><input type="time" id="mcFin" step="1800"></div>
-        <div><label>Cupo (carros)</label><input type="number" id="mcCupo" min="1" placeholder="20"></div>
+        <div><label>Desde</label><input type="time" id="cfIni" step="1800"></div>
+        <div><label>Hasta</label><input type="time" id="cfFin" step="1800"></div>
+        <div><label>Cupo (carros)</label><input type="number" id="cfCupo" min="1" placeholder="20"></div>
       </div>
       <p class="note">Si "Hasta" es menor que "Desde", la franja cruza la medianoche (ej. 19:00 → 07:00). El staff puede seguir creando disponibilidades como excepción.</p>
       <div style="display:flex;gap:8px;margin-top:8px">
-        <button class="btn btn-amber sm" style="width:auto" id="mcGuardar" onclick="UI.cupoGuardar()">Agregar franja</button>
+        <button class="btn btn-amber sm" style="width:auto" id="cfGuardar" onclick="UI.cupoGuardar()">Agregar franja</button>
         <button class="btn btn-ghost sm" onclick="UI.cupoLimpiar()">Limpiar</button>
       </div>
     </div>
