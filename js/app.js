@@ -279,8 +279,9 @@ const UI = {
     btn.disabled=true; btn.innerHTML='<span class="spin"></span>Entrando…';
     let r;
     if (loginMode==='driver'){
-      const plate=$('lgPlate').value.trim(), doc=$('lgDoc').value.trim();
-      r = (!plate||!doc) ? {ok:false,error:'Ingresa placa y documento.'} : await Api.loginConductor(plate,doc);
+      const plate=$('lgPlate').value.trim(), doc=$('lgDoc').value.trim(), pin=$('lgPin').value.trim();
+      r = (!plate||!doc||!pin) ? {ok:false,error:'Ingresa placa, documento y PIN.'} : await Api.loginConductor(plate,doc,pin);
+      if (r.ok && r.pinNuevo) toast('Tu PIN quedó guardado. Úsalo cada vez que entres.');
     } else {
       const em=$('lgEmail').value.trim(), pw=$('lgPass').value;
       r = (!em||!pw) ? {ok:false,error:'Ingresa email y contraseña.'} : await Api.loginStaff(em,pw);
@@ -1604,7 +1605,7 @@ const UI = {
     const nombre=$('meNombre').value.trim(), email=$('meEmail').value.trim(),
           pass=$('mePass').value, rol=$('meRol').value;
     if (!nombre||!email||!pass) return toast('Nombre, email y contraseña son obligatorios', true);
-    if (pass.length<6) return toast('La contraseña debe tener al menos 6 caracteres', true);
+    if (pass.length<10) return toast('La contraseña debe tener al menos 10 caracteres', true);
     const btn=$('meGuardar'); btn.disabled=true; btn.innerHTML='<span class="spin"></span>Creando…';
     const r = await Api.gestionarEmpleados('create', { email, password:pass, full_name:nombre, role:rol });
     btn.disabled=false; btn.textContent='Crear';
@@ -1620,7 +1621,7 @@ const UI = {
   abrirReset(id, nombre){ UI._resetId=id; $('mrInfo').textContent='Empleado: '+nombre; $('mrPass').value=''; $('mReset').classList.add('on'); },
   async confirmarReset(){
     const pass=$('mrPass').value;
-    if (pass.length<6) return toast('Mínimo 6 caracteres', true);
+    if (pass.length<10) return toast('Mínimo 10 caracteres', true);
     const r = await Api.gestionarEmpleados('resetPassword', { target_id:UI._resetId, password:pass });
     UI.cerrarModal('mReset');
     if (r.error) return toast(r.error, true);

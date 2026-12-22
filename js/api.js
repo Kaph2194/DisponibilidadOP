@@ -77,20 +77,43 @@ const Api = {
     return 'c' + doc.trim().replace(/[^0-9a-z]/gi,'') + '@' + APP_CONFIG.DRIVER_EMAIL_DOMAIN;
   },
 
-  // Conductor: placa (de un vehículo vinculado) + documento.
-  async loginConductor(plate, doc) {
+  // PIN personal del conductor: 6 dígitos, sin repetidos ni consecutivos.
+  pinConductorInseguro(pin) {
+    if (!/^\d{6}$/.test(pin)) return 'El PIN debe tener exactamente 6 números.';
+    if (/^(\d)\1+$/.test(pin)) return 'El PIN no puede ser el mismo número repetido.';
+    const sube = '0123456789012345', baja = '9876543210987654';
+    if (sube.includes(pin) || baja.includes(pin)) return 'El PIN no puede ser una secuencia (123456, 654321…).';
+    return null;
+  },
+
+  // Conductor: placa (de un vehículo vinculado) + documento + PIN personal.
+  // La contraseña ya no se deriva solo del documento (que conoce mucha gente):
+  // incluye un PIN que solo sabe el conductor.
+  async loginConductor(plate, doc, pin) {
     const raw   = doc.trim();
     doc = raw.replace(/[^0-9a-z]/gi, '');          // "1.023.456" → "1023456"
     plate = plate.toUpperCase().replace(/[^A-Z0-9]/g, ''); // "abc-123" → "ABC123"
+    pin = String(pin || '').trim();
+    const malo = this.pinConductorInseguro(pin);
+    if (malo) return { ok: false, error: malo };
     const email = this.driverEmail(doc);
-    const pass  = 'SC·' + doc;
+    const pass  = 'SC2·' + pin + '·' + doc;
 
     let { error } = await sb.auth.signInWithPassword({ email, password: pass });
     if (!error) return { ok: true };
-    // Cuentas antiguas creadas con el documento tal cual se escribió
-    if (raw !== doc) {
-      ({ error } = await sb.auth.signInWithPassword({ email, password: 'SC·' + raw }));
-      if (!error) return { ok: true };
+
+    // Transición: cuentas antiguas cuya contraseña era solo "SC·documento".
+    // Si entra con la contraseña antigua, se le cambia de una vez al PIN nuevo.
+    // Apaga PERMITIR_INGRESO_ANTIGUO en config.js cuando todos hayan migrado.
+    if (APP_CONFIG.PERMITIR_INGRESO_ANTIGUO) {
+      for (const antigua of new Set(['SC·' + doc, 'SC·' + raw])) {
+        ({ error } = await sb.auth.signInWithPassword({ email, password: antigua }));
+        if (!error) {
+          const { error: eUp } = await sb.auth.updateUser({ password: pass });
+          if (eUp) { await sb.auth.signOut(); return { ok: false, error: 'No se pudo guardar tu PIN: ' + eUp.message }; }
+          return { ok: true, pinNuevo: true };
+        }
+      }
     }
 
     // Primer ingreso: verificar el par placa+documento y registrarse
@@ -99,16 +122,17 @@ const Api = {
     });
     if (e1) return { ok: false, error: e1.message };
     if (!match || !match.length) return { ok: false, error: 'Placa o documento no encontrado, o no estás vinculado a ese vehículo. Verifica con tu coordinador.' };
-    if (match[0].ya_registrado) return { ok: false, error: 'Credenciales incorrectas.' };
+    if (match[0].ya_registrado) return { ok: false, error: 'Placa, documento o PIN incorrectos. Si olvidaste tu PIN, pide al coordinador que lo restablezca.' };
 
+    // El rol NO se envía: la base de datos asigna "conductor" siempre.
     const { error: e2 } = await sb.auth.signUp({
       email, password: pass,
-      options: { data: { role: 'conductor', conductor_id: match[0].conductor_id, full_name: match[0].nombre } }
+      options: { data: { conductor_id: match[0].conductor_id } }
     });
     if (e2) return { ok: false, error: e2.message };
 
     const { error: e3 } = await sb.auth.signInWithPassword({ email, password: pass });
-    return e3 ? { ok: false, error: e3.message } : { ok: true };
+    return e3 ? { ok: false, error: e3.message } : { ok: true, pinNuevo: true };
   },
 
   async loginStaff(email, password) {
