@@ -50,6 +50,19 @@ Deno.serve(async (req) => {
   if (!perfil || !['jefe', 'admin'].includes(perfil.role))
     return json({ error: 'Solo el jefe de operación o el administrador pueden gestionar empleados.' }, 403);
 
+  // Auditoría: cada acción sobre el equipo queda registrada (tabla public.auditoria)
+  const auditar = async (accion, objetivo_id, detalle = {}) => {
+    const { error } = await admin.from('auditoria').insert({
+      actor_id: user.id, actor_email: user.email, accion, objetivo_id, detalle
+    });
+    if (error) console.error('No se pudo registrar auditoría:', error.message);
+  };
+  // Solo se gestionan cuentas de staff (nunca conductores desde aquí)
+  const rolDe = async (id) => {
+    const { data } = await admin.from('profiles').select('role').eq('id', id).single();
+    return data?.role || null;
+  };
+
   // 3) Ejecutar la acción
   let payload;
   try { payload = await req.json(); }
@@ -75,7 +88,7 @@ Deno.serve(async (req) => {
       const { email, password, full_name, role } = payload;
       if (!email || !password || !role) return json({ error: 'Faltan email, contraseña o rol.' }, 400);
       if (!ROLES_STAFF.includes(role)) return json({ error: 'Rol no válido.' }, 400);
-      if (password.length < 6) return json({ error: 'La contraseña debe tener al menos 6 caracteres.' }, 400);
+      if (password.length < 10) return json({ error: 'La contraseña debe tener al menos 10 caracteres.' }, 400);
 
       const { data: created, error } = await admin.auth.admin.createUser({
         email: email.trim().toLowerCase(),
@@ -89,6 +102,7 @@ Deno.serve(async (req) => {
       await admin.from('profiles').upsert({
         id: created.user.id, role, full_name: full_name || ''
       });
+      await auditar('empleado_creado', created.user.id, { email: created.user.email, rol: role });
       return json({ ok: true, id: created.user.id });
     }
 
@@ -96,6 +110,8 @@ Deno.serve(async (req) => {
     if (action === 'setRole') {
       const { target_id, role } = payload;
       if (!target_id || !ROLES_STAFF.includes(role)) return json({ error: 'Datos inválidos.' }, 400);
+      const rolAntes = await rolDe(target_id);
+      if (!ROLES_STAFF.includes(rolAntes)) return json({ error: 'Solo se gestionan cuentas del equipo de operaciones.' }, 403);
 
       // Jefe no puede asignar ni modificar al admin
       if (perfil.role === 'jefe') {
@@ -112,14 +128,17 @@ Deno.serve(async (req) => {
       }
       await admin.from('profiles').update({ role }).eq('id', target_id);
       await admin.auth.admin.updateUserById(target_id, { user_metadata: { role } });
+      await auditar('rol_cambiado_app', target_id, { antes: rolAntes, despues: role });
       return json({ ok: true });
     }
 
     // ── Restablecer contraseña ──
     if (action === 'resetPassword') {
       const { target_id, password } = payload;
-      if (!target_id || !password || password.length < 6)
-        return json({ error: 'Contraseña inválida (mínimo 6 caracteres).' }, 400);
+      if (!target_id || !password || password.length < 10)
+        return json({ error: 'Contraseña inválida (mínimo 10 caracteres).' }, 400);
+      if (!ROLES_STAFF.includes(await rolDe(target_id)))
+        return json({ error: 'Solo se gestionan cuentas del equipo de operaciones.' }, 403);
       // Jefe no puede cambiar clave del admin
       if (perfil.role === 'jefe') {
         const { data: targetProfile } = await admin.from('profiles').select('role').eq('id', target_id).single();
@@ -127,6 +146,7 @@ Deno.serve(async (req) => {
       }
       const { error } = await admin.auth.admin.updateUserById(target_id, { password });
       if (error) return json({ error: error.message }, 400);
+      await auditar('contrasena_restablecida', target_id);
       return json({ ok: true });
     }
 
@@ -135,6 +155,8 @@ Deno.serve(async (req) => {
       const { target_id } = payload;
       if (!target_id) return json({ error: 'Falta el empleado a eliminar.' }, 400);
       if (target_id === user.id) return json({ error: 'No puedes eliminar tu propia cuenta.' }, 400);
+      const rolBorrado = await rolDe(target_id);
+      if (!ROLES_STAFF.includes(rolBorrado)) return json({ error: 'Solo se gestionan cuentas del equipo de operaciones.' }, 403);
       // Jefe no puede eliminar admin
       if (perfil.role === 'jefe') {
         const { data: targetProfile } = await admin.from('profiles').select('role').eq('id', target_id).single();
@@ -142,6 +164,7 @@ Deno.serve(async (req) => {
       }
       const { error } = await admin.auth.admin.deleteUser(target_id);
       if (error) return json({ error: error.message }, 400);
+      await auditar('empleado_eliminado', target_id, { rol: rolBorrado });
       return json({ ok: true });
     }
 

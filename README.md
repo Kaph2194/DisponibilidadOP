@@ -6,8 +6,8 @@ Sistema de disponibilidad y programación de flota con 4 roles, base de datos en
 
 | Rol | Ingreso | Qué hace |
 |---|---|---|
-| **Administrador** | Email + contraseña | Configura **todo**: gestiona el equipo (crea/elimina/roles) y **carga la base diaria de conductores** desde el Excel de la plataforma (importar/exportar). Tiene acceso a todas las pantallas |
-| **Conductor** | Placa + Documento | Sube su disponibilidad por franjas eligiendo con cuál de sus vehículos, reporta la ubicación GPS del vehículo, ve/cancela sus turnos |
+| **Administrador** | Email + contraseña | Configura **todo**: gestiona el equipo (invita, asigna roles, elimina) y **carga la base diaria de conductores** desde el Excel de la plataforma (importar/exportar). Tiene acceso a todas las pantallas |
+| **Conductor** | Placa + Documento + PIN personal | Sube su disponibilidad por franjas eligiendo con cuál de sus vehículos, reporta la ubicación GPS del vehículo, ve/cancela sus turnos |
 | **Analista** | Email + contraseña | Valida disponibilidades (valida/rechaza), crea disponibilidades a nombre de conductores, registra conductores |
 | **Coordinador de operaciones** | Email + contraseña | Programa los vehículos (asigna servicio/ruta/zona), administra vehículos y **vincula conductores a vehículos** |
 | **Jefe de operación** | Email + contraseña | Reportería completa (KPIs, franjas, zonas, mapa de calor, sin asignar), administra vehículos y vincula conductores, y **gestiona el equipo: crea, elimina y cambia el rol de los empleados** |
@@ -33,7 +33,9 @@ Sistema de disponibilidad y programación de flota con 4 roles, base de datos en
 
 ### 3. Configura la autenticación y crea el equipo
 1. **Authentication → Sign In / Providers → Email**: desactiva **"Confirm email"** (ni conductores ni staff necesitan confirmar correo).
-2. Crea a los 6 empleados de una vez: **SQL Editor → New query**, pega `supabase/crear_equipo.sql` y **Run**. Esto crea a José (jefe), Christian, Miguel, Nataly, Claudia (coordinadores) y Juan (analista), todos con la contraseña temporal **`Special2026*`** (cámbiala dentro del archivo antes de correr, o pide que cada quien la cambie).
+2. Ejecuta `supabase/patch_seguridad_2026_12.sql` (**SQL Editor → New query → Run**). La última consulta debe mostrar todo en `false`.
+3. Invita a cada persona del equipo en **Authentication → Users → Invite user**: cada una define **su propia contraseña** desde el correo. Nunca uses una contraseña compartida ni la escribas en un archivo del repositorio (el repo es público).
+4. Asigna los roles: edita la lista de `supabase/crear_equipo.sql` y ejecútalo (**SQL Editor → Run**). Solo asigna roles; no crea cuentas ni contraseñas.
 
 De ahí en adelante, **José gestiona el equipo desde la app** (menú "Equipo"): crear nuevos empleados, cambiar roles, restablecer contraseñas y eliminar. Para eso hay que desplegar una función segura (paso 3b).
 
@@ -56,7 +58,7 @@ supabase functions deploy gestionar-empleados --no-verify-jwt
 >
 > Si aún no despliegas la función, todo lo demás funciona; solo el panel "Equipo" mostrará un aviso de que la función no está disponible.
 
-> Los **conductores no se crean en Authentication**: el staff los registra en la app (página *Flota*), el coordinador o jefe los **vincula a uno o más vehículos**, y la cuenta se crea sola la primera vez que el conductor entra con **placa (de un vehículo vinculado) + documento**. Una persona = una cuenta, aunque opere varios vehículos.
+> Los **conductores no se crean en Authentication**: el staff los registra en la app (página *Flota*), el coordinador o jefe los **vincula a uno o más vehículos**, y la cuenta se crea sola la primera vez que el conductor entra con **placa (de un vehículo vinculado) + documento + un PIN de 6 números que él mismo elige** en ese primer ingreso. Una persona = una cuenta, aunque opere varios vehículos.
 
 ### 4. Configura `config.js`
 En Supabase: **Settings → API** → copia la URL y la `anon public` key:
@@ -64,7 +66,8 @@ En Supabase: **Settings → API** → copia la URL y la `anon public` key:
 const APP_CONFIG = {
   SUPABASE_URL: "https://abcdefgh.supabase.co",
   SUPABASE_ANON_KEY: "eyJhbGciOi...",
-  DRIVER_EMAIL_DOMAIN: "conductores.specialcar.app"
+  DRIVER_EMAIL_DOMAIN: "conductores.specialcar.com.co",
+  PERMITIR_INGRESO_ANTIGUO: true   // ver "Seguridad": pásalo a false cuando todos tengan PIN
 };
 ```
 La `anon key` es pública por diseño: los datos están protegidos por RLS en la base de datos, no por ocultar la llave.
@@ -78,7 +81,7 @@ Sube `index.html`, `config.js`, `js/`, `assets/` a **GitHub Pages** (o Netlify/V
 
 ## Flujo operativo
 
-1. **Conductor** entra con placa + documento → sube disponibilidad (días + franja horaria, soporta turnos que cruzan medianoche) → reporta la ubicación GPS del vehículo.
+1. **Conductor** entra con placa + documento + PIN → sube disponibilidad (días + franja horaria, soporta turnos que cruzan medianoche) → reporta la ubicación GPS del vehículo.
 2. **Analista** revisa la cola de *pendientes* → **Valida** o **Rechaza**. También puede crear disponibilidades por teléfono a nombre del conductor (quedan validadas de una vez).
 3. **Coordinador** abre *Programación*, elige el día → asigna servicio/ruta y zona a cada disponibilidad validada. El contador rojo "Sin asignar" debe llegar a 0.
 4. **Jefe de operación** abre *Centro de decisión* con el rango de fechas → ve cobertura (%), gráfica apilada por franja horaria (asignados vs sin asignar), gráfica por localidad, **mapa de calor** (concentración por zona o por GPS reportado) y la tabla de vehículos sin asignar para tomar decisiones con el equipo.
@@ -219,9 +222,43 @@ El cargue diario del Excel alimenta `conductores`, `vehiculos`, `conductor_vehic
 
 Seguridad: cada tabla tiene **Row Level Security**. Un conductor solo ve y modifica lo suyo; el staff ve todo; solo el coordinador puede crear asignaciones; solo analista/coordinador validan. Todo se verifica en la base de datos, no en el navegador.
 
+## Seguridad
+
+**Contraseñas y PIN**
+- Nadie comparte contraseña: cada persona del equipo define la suya (invitación por correo) y la app exige 10 caracteres o más al crear o restablecer.
+- Conductores: la contraseña ya no es solo el documento (que conoce mucha gente). Se compone del documento y un **PIN de 6 números** que el conductor elige en su primer ingreso; la app rechaza PIN repetidos o consecutivos.
+- Transición: con `PERMITIR_INGRESO_ANTIGUO: true` en `config.js`, un conductor con cuenta antigua entra una vez con su documento y su cuenta pasa al PIN que escriba. Para saber cuántos faltan, ejecuta en el SQL Editor:
+  ```sql
+  select count(*) as conductores_sin_pin
+  from auth.users u join public.conductores c on c.profile_id = u.id
+  where u.encrypted_password = crypt('SC·' || public.norm_doc(c.documento), u.encrypted_password);
+  ```
+  Cuando el número sea 0 (o los que falten se hayan restablecido como dice la pregunta frecuente), pon `PERMITIR_INGRESO_ANTIGUO: false` y publica.
+- En **Authentication → Providers → Email** activa *Prevent use of leaked passwords* (bloquea contraseñas filtradas conocidas).
+
+**Permisos de la base de datos**
+- El rol anónimo (la `anon key` que está en `config.js`) no puede leer ninguna tabla ni vista; solo puede llamar a `verificar_conductor` para el primer ingreso. Todo lo demás exige sesión y lo filtra RLS.
+- El rol se asigna en el servidor: lo que mande el navegador al registrarse se ignora, y `set_user_role` solo se puede ejecutar desde el SQL Editor.
+
+**Sesiones**
+- En **Authentication → Sessions**: deja la duración del token en 1 hora o menos y activa *Detect and revoke potentially compromised refresh tokens*. Si tu plan lo permite, define un tiempo máximo de sesión (por ejemplo 12 horas para el staff).
+- Si alguien sale de la empresa, elimínalo desde **Equipo** el mismo día: queda registrado en la auditoría.
+
+**Auditoría**
+- La tabla `auditoria` registra creación, eliminación y cambio de rol de cuentas, y los restablecimientos de contraseña hechos desde la app, con quién y cuándo. Solo admin y jefe la leen; nadie la puede editar desde la app. Consulta: `select * from auditoria order by ocurrio_en desc limit 100;`
+- Las asignaciones ya tenían su propio historial (`asignaciones_historial`).
+
+**Copias de seguridad**
+- En **Database → Backups** confirma que hay copias diarias (planes pagos) y, si es posible, activa *Point in Time Recovery*. En el plan gratuito no hay copias automáticas: descarga un respaldo semanal con `supabase db dump` y guárdalo cifrado, fuera del repositorio.
+- El botón **⬇ Descargar base actual** genera un Excel con datos personales: guárdalo en una carpeta con acceso restringido y bórralo cuando ya no se necesite.
+
+**Secretos**
+- La `anon key` es pública por diseño. La `service_role key` vive solo en la función `gestionar-empleados` (Supabase la inyecta); nunca la pongas en `config.js`, en `apps-script/` ni en el repositorio.
+- Las credenciales del cargue automático (Apps Script) van en **Propiedades del script**, nunca en el código.
+
 ## Preguntas frecuentes
 
-- **¿Cómo cambio el documento/PIN de un conductor que ya entró alguna vez?** Edita el documento en la app y además actualiza su usuario en Authentication → Users (su email interno es `c<documento>@conductores.specialcar.app`, la contraseña es `SC·` + documento).
+- **Un conductor olvidó su PIN o cambió de documento.** En Authentication → Users busca `c<documento>@conductores.specialcar.com.co` y elimina ese usuario. La próxima vez que el conductor entre con placa + documento, elige un PIN nuevo y su cuenta se vuelve a crear vinculada a él.
 - **¿Qué pasa si intento guardar un turno que se cruza?** La base de datos lo rechaza y la app muestra el motivo exacto (cruce por vehículo o cruce por conductor). Nunca quedan dobles reservas, ni siquiera con dos usuarios guardando a la vez.
 - **Ya había ejecutado el esquema anterior y tengo datos.** Usa `supabase/migracion_v2_a_v2.1.sql` (separa vehículos, crea los vínculos y agrega las restricciones). Si el proyecto está vacío, mejor resetea la base y ejecuta `schema.sql` completo.
 - **¿Puedo borrar los conductores de ejemplo?** Sí: elimina la sección "DATOS DE EJEMPLO" del `schema.sql` antes de ejecutarlo, o bórralos desde la app.

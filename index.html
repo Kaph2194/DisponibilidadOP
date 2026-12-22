@@ -204,7 +204,10 @@ tr:last-child td{border-bottom:none}
       <label for="lgPlate">Placa del vehículo</label>
       <input id="lgPlate" placeholder="ABC123" autocapitalize="characters" autocomplete="username">
       <label for="lgDoc">Documento (cédula)</label>
-      <input id="lgDoc" type="password" placeholder="Tu número de documento" inputmode="numeric" autocomplete="current-password">
+      <input id="lgDoc" type="password" placeholder="Tu número de documento" inputmode="numeric" autocomplete="off">
+      <label for="lgPin">PIN personal (6 números)</label>
+      <input id="lgPin" type="password" placeholder="La primera vez, crea tu PIN aquí" inputmode="numeric" maxlength="6" autocomplete="current-password">
+      <p class="note" style="margin:6px 0 0">La primera vez que entres, el PIN que escribas queda como tuyo. No lo compartas: con él se entra a tu cuenta.</p>
     </div>
 
     <div id="formStaff" style="display:none">
@@ -782,7 +785,7 @@ tr:last-child td{border-bottom:none}
     <div id="mEmpCrear">
       <label>Nombre</label><input id="meNombre">
       <label>Email</label><input id="meEmail" type="email" placeholder="nombre@specialcar.com.co" autocapitalize="off">
-      <label>Contraseña temporal</label><input id="mePass" placeholder="mínimo 6 caracteres">
+      <label>Contraseña temporal (única para esta persona)</label><input id="mePass" placeholder="mínimo 10 caracteres">
     </div>
     <label>Rol</label>
     <select id="meRol">
@@ -803,7 +806,7 @@ tr:last-child td{border-bottom:none}
   <div class="modal">
     <h3>Restablecer contraseña</h3>
     <p class="sub" id="mrInfo"></p>
-    <label>Nueva contraseña</label><input id="mrPass" placeholder="mínimo 6 caracteres">
+    <label>Nueva contraseña</label><input id="mrPass" placeholder="mínimo 10 caracteres">
     <div class="acts">
       <button class="btn btn-ghost sm" onclick="UI.cerrarModal('mReset')">Cancelar</button>
       <button class="btn btn-amber sm" style="width:auto" onclick="UI.confirmarReset()">Cambiar</button>
